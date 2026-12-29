@@ -24,7 +24,7 @@ jobs:
           name: devenv
 
       - name: Install devenv
-        run: nix profile install nixpkgs#devenv
+        run: nix profile install github:NixOS/nixpkgs/7525d999cd850b9a488817abc89c75dc733acf17#devenv
 
       - name: Cache Maven (.m2)
         uses: actions/cache@v4
