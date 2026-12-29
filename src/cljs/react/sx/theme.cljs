@@ -89,7 +89,7 @@
     "grid-column-start" "grid-row" "grid-row-end" "grid-row-start" "line-clamp"
     "line-height" "opacity" "order" "orphans" "stop-opacity" "stroke-dasharray"
     "stroke-dashoffset" "stroke-miterlimit" "stroke-opacity" "stroke-width"
-    "tab-size" "widows" "z-index" "zoom"})
+    "tab-size" "widows" "z-index" "zoom" "-webkit-line-clamp"})
 
 (defn kebab
   "Normalize a keyword/symbol/string to a kebab-case CSS-ish name.

@@ -1,0 +1,5 @@
+{:lint-as {babashka.fs/with-temp-dir clojure.core/let}
+ :hooks
+ {:analyze-call
+  {cljs.react.core/defnc  hooks.cljs.react.core/defnc
+   cljs.react.sx/defstyle hooks.cljs.react.sx/defstyle}}}

@@ -491,7 +491,7 @@
                 (gobj/get e "cls")
                 (recur (inc i))))))
         (let [merged (reduce theme/deep-merge {}
-                             (map #(if (instance? StaticStyle %) @% %) parts))
+                             (map #(sxc/normalize-part (if (instance? StaticStyle %) @% %)) parts))
               cls    (class-for merged bpk bps)]
           (.push b #js {"key" ckey "cls" cls})
           cls))))

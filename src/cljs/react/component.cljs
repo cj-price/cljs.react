@@ -204,18 +204,22 @@
 
 (declare element=)
 
+(def ^:private max-compare-depth 64)
+
 (defn- js-value=
   "Structural equality on values found inside React props/children. Walks JS
-  arrays and plain JS objects recursively; routes React-element values through
-  [[element=]]; falls back to CLJS `=` for primitives, CLJS values, and
-  functions. Used by the deep comparator."
-  [a b]
+  arrays, plain JS objects and CLJS sequentials; routes React elements through
+  [[element=]]; falls back to CLJS `=` for everything else.
+  At [[max-compare-depth]] levels of nesting, returns false so the component
+  re-renders rather than following cycles or overflowing the stack."
+  [a b depth]
   (cond
     (identical? a b) true
+    (>= depth max-compare-depth) false
     ;; React elements — route through element= so cljsProps gets compared as a
     ;; CLJS map, not via JS-object walk.
     (and (react/isValidElement a) (react/isValidElement b))
-    (element= a b)
+    (element= a b depth)
     ;; JS arrays (e.g. multi-child arrays, or CLJS vectors that have already
     ;; been converted by clj->js-props).
     (and (array? a) (array? b))
@@ -224,7 +228,7 @@
            (loop [i 0]
              (cond
                (>= i na)                          true
-               (js-value= (aget a i) (aget b i))  (recur (inc i))
+               (js-value= (aget a i) (aget b i) (inc depth)) (recur (inc i))
                :else                              false))))
     ;; Plain JS objects (e.g. raw JS props on DOM elements, nested :style maps).
     (and (object? a) (object? b))
@@ -237,9 +241,16 @@
                true
                (let [k (aget ka i)]
                  (if (and (.call (.-hasOwnProperty js/Object.prototype) b k)
-                          (js-value= (gobj/get a k) (gobj/get b k)))
+                          (js-value= (gobj/get a k) (gobj/get b k) (inc depth)))
                    (recur (inc i))
                    false))))))
+    (and (sequential? a) (sequential? b))
+    (loop [xs (seq a) ys (seq b)]
+      (cond
+        (nil? xs) (nil? ys)
+        (nil? ys) false
+        (js-value= (first xs) (first ys) (inc depth)) (recur (next xs) (next ys))
+        :else false))
     :else (= a b)))
 
 (defn- element=
@@ -249,7 +260,7 @@
     CLJS map is compared with `=` and `children` is recursed via [[js-value=]].
   - For DOM elements (raw JS props), the props object is walked via
     [[js-value=]] (same-key set, same value at each key)."
-  [^js a ^js b]
+  [^js a ^js b depth]
   (or (identical? a b)
       (and (object? a) (object? b)
            (identical? (.-type a) (.-type b))
@@ -263,8 +274,8 @@
                           (and (= acp (gobj/get bp "cljsProps"))
                                (identical? (gobj/get ap "ref") (gobj/get bp "ref"))
                                (js-value= (gobj/get ap "children")
-                                          (gobj/get bp "children")))
-                          (js-value= ap bp)))))))))
+                                          (gobj/get bp "children") (inc depth)))
+                          (js-value= ap bp depth)))))))))
 
 (defn- cljs-props-equal?
   "Default memo comparator: structural `=` on `cljsProps`, and structural
@@ -277,7 +288,7 @@
   (and (= (gobj/get prev-js-props "cljsProps")
           (gobj/get next-js-props "cljsProps"))
        (js-value= (gobj/get prev-js-props "children")
-                  (gobj/get next-js-props "children"))))
+                  (gobj/get next-js-props "children") 0)))
 
 (defn- cljs-props-shallow-equal?
   "Shallow memo comparator: `=` on `cljsProps`, identity (`===`) on children.
@@ -324,7 +335,7 @@
   - `children` are compared structurally — React elements recurse on `type`,
     `key`, `cljsProps` / raw JS props, and nested children. Freshly-allocated
     children trees (e.g. from `for`) memoize correctly when their data matches.
-    Cost is bounded by the children tree size.
+    Cyclic or deeply nested data can trigger a conservative re-render.
 
   Args:
     component-fn   - Function taking cljs props map, returning a React element.
@@ -503,12 +514,14 @@
       component-fn
       (react/forwardRef
         (fn [js-props react-ref]
-          (let [props (unwrap-cljs-props js-props)
+          (let [local (react/useRef nil)
+                props (unwrap-cljs-props js-props)
                 raw   (or react-ref
                           (let [r (:ref props)]
                             (if (satisfies? hook/IReactRef r)
                               (hook/-react-ref r)
-                              r)))]
+                              r))
+                          local)]
             (component-fn (assoc props :ref (hook/->RefAtom raw)))))))))
 
 (defn memo-forward-ref

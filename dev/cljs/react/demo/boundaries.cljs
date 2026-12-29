@@ -21,13 +21,8 @@
   []
   (let [boom? (use-state false)
         ;; ErrorBoundary keeps its caught-error state until the boundary
-        ;; remounts. We can't pass :key to ErrorBoundary (it builds its own
-        ;; JS props), so we remount via a keyed wrapper: bumping `gen` gives
-        ;; the wrapper a fresh key, unmounting the errored boundary and
-        ;; mounting a clean one.
+        ;; remounts. Bumping `gen` gives it a fresh key, which does that.
         gen   (use-state 0)
-        ;; The fallback runs inside ErrorBoundary's CLASS component render,
-        ;; where hooks are invalid — so its classes are computed out here.
         bold  (use-sx {:font-weight 600})
         mono  (use-sx {:font-family :typography.font-family-mono})]
     (Stack {:gap 1.5}
@@ -37,15 +32,15 @@
         (Btn {:variant :secondary :size :sm :full? true
               :onClick (fn [] (reset! boom? false) (swap! gen inc))}
           "Reset boundary"))
-      (Div {:key @gen}
-        (ErrorBoundary
-          {:fallback (fn [err]
-                       (Alert {:tone :error :role "alert"}
-                         (Span {:className bold} "Caught by ErrorBoundary: ")
-                         (Span {:className mono} (ex-message err))))}
-          (Bomb {:boom? @boom?})))
+      (ErrorBoundary
+        {:key @gen
+         :fallback (fn [err]
+                     (Alert {:tone :error :role "alert"}
+                       (Span {:className bold} "Caught by ErrorBoundary: ")
+                       (Span {:className mono} (ex-message err))))}
+        (Bomb {:boom? @boom?}))
       (Caption {:className (use-sx {:font-style :italic})}
-        "The fallback receives the thrown error; 'Reset boundary' remounts a clean boundary via a keyed wrapper."))))
+        "The fallback receives the thrown error; 'Reset boundary' remounts the boundary by changing its :key."))))
 
 ;;;; Suspense — show a fallback while a real code-split module resolves
 
@@ -86,7 +81,7 @@
 
     (CodeAndOutput
      {:title "ErrorBoundary — catch & recover"
-      :code "(defnc Bomb [{:keys [boom?]}]\n  (when boom?\n    (throw (js/Error. \"Boom!\")))\n  (Div \"Healthy\"))\n\n(ErrorBoundary\n  {:fallback (fn [err]\n               (Div {:role \"alert\"}\n                 \"Caught: \"\n                 (ex-message err)))}\n  (Bomb {:boom? @boom?}))\n\n;; :key isn't forwarded — wrap to remount."}
+      :code "(defnc Bomb [{:keys [boom?]}]\n  (when boom?\n    (throw (js/Error. \"Boom!\")))\n  (Div \"Healthy\"))\n\n(ErrorBoundary\n  {:key @gen\n   :fallback (fn [err]\n               (Div {:role \"alert\"}\n                 \"Caught: \"\n                 (ex-message err)))}\n  (Bomb {:boom? @boom?}))\n\n;; Change :key to remount and clear the error."}
      (ErrorBoundaryDemo))
 
     (CodeAndOutput

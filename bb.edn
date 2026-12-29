@@ -8,7 +8,8 @@
   test
   {:doc "Run tests"
    :task (do
-           (p/shell "pnpm exec shadow-cljs compile test")
+           (p/shell "pnpm" "exec" "shadow-cljs" "compile" "test"
+                    "--config-merge" "{:autorun false}")
            (p/shell "node target/test.js"))}
 
   test:watch
@@ -17,19 +18,20 @@
 
   lint
   {:doc "Run clj-kondo over src / test / dev / hook code"
-   :task (p/shell "clj-kondo --lint src test dev .clj-kondo/hooks")}
+   :task (p/shell "clj-kondo --lint src test dev benchmark .clj-kondo/hooks")}
 
   check
   {:doc "CI gate: lint then run the full test suite"
    :task (do
            (run 'lint)
+           (p/shell "bb benchmark/regression_test.clj")
            (run 'test))}
 
   bench
   {:doc "Run performance benchmarks"
    :task (do
            (p/shell "pnpm exec shadow-cljs compile benchmark")
-           (p/shell "node target/benchmark.js"))}
+           (apply p/shell "node" "target/benchmark.js" *command-line-args*))}
 
   bench-watch
   {:doc "Watch and re-run benchmarks on changes"

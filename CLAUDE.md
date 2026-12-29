@@ -113,10 +113,21 @@ use-effect   use-memo   use-callback   use-ref   use-atom   use-lazy-loadable
 - `defnc` compiles to a React function component; use `memo-component` for memoization
 - Forms use per-field subscriptions — only affected fields re-render on change.
   Blur and submit share pending-validation accounting; per-field blur tokens
-  reject out-of-order results, and resetting form state invalidates pending work.
+  reject out-of-order results. Submitting discards a pending blur result, as does
+  changing that field's value during async validation; edits to other fields do
+  not. Reset cancels a submit still waiting for async validation; a user edit does
+  too and sets a `::values-changed` error. Other value changes, including
+  `set-values!`, let it send the validated values. With a sync validator,
+  edits and resets never stop a submit. `:onChange` and `edit-field!` are user
+  edits. A stopped submit keeps errors that newer blurs wrote.
+  Watchable defaults reconcile only when they differ from the last ones applied.
+  Only user edits clear `:submitted?`.
 - `use-selector` always tracks source changes in addition to caller deps. Each
   source/selector dependency version owns its snapshot cache, so switching a
   selector cannot reuse a stale projection of an unchanged source state.
+- Style composition expands aliases before merging parts. At equal specificity
+  in one at-rule block, active rules follow hover, then disabled; states inside
+  `:not(…)` do not affect the order. Custom property names preserve case.
 - `*create-element*` dynamic var allows custom renderer injection
 - `use-lazy-loadable` (in `lazy.cljs`) bridges a `shadow.lazy/loadable` (or a 0-arg
   `() => Promise` loader) to `React.lazy` + Suspense; needs `:module-loader true`
@@ -159,8 +170,13 @@ kebab-case.
 - Tests live in `test/cljs/react/`
 - Uses `cljs.test` + `@testing-library/react` + `global-jsdom`
 - Run with `bb test`; shadow-cljs compiles the `:test` build then runs with Node
+- `bb check` also lints and runs `benchmark/regression_test.clj`.
+  The lint configuration and macro hooks under `.clj-kondo/` are required.
 
 ## Benchmarks
+
+`bb bench --compare-baseline` reports changes in mean time against the local
+`bb bench-baseline` snapshot. Use repeated runs for regression decisions.
 
 Always run `project-exec . bb bench` after touching any of:
 

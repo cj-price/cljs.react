@@ -302,10 +302,13 @@
                  or nil `:fallback` throws ex-info `:type ::missing-fallback` /
                  `::nil-fallback` at element-creation time so a typo'd key
                  (e.g. `:fall-back`) is loud rather than silently swallowing the
-                 error. If the fallback fn itself throws (e.g. wrong arity, or
-                 the rendered element is malformed), the boundary catches that
-                 too and renders a `<pre>` sentinel with both errors logged to
-                 the console.
+                 error. If the fallback fn or its rendered subtree throws,
+                 the boundary logs both errors and renders a `<pre>` sentinel.
+                 Dev builds show the error messages in it; release builds show
+                 \"Something went wrong.\". It stays until the boundary
+                 remounts, so change `:key` to retry. The fallback's error
+                 also reaches `:on-error`, possibly before the original error,
+                 but not an outer boundary.
 
                  NOTE: a `defnc` component is itself a function, so passing one
                  directly will invoke it with the error as its props (almost
@@ -369,20 +372,44 @@
 
   opts map:
     :values      - initial values map, or a watchable (atom/cursor) for reactive defaults
-    :validate    - fn(values) -> errors-map or Promise<errors-map>
+    :validate    - fn(values) -> errors-map or a promise of one (any object
+                   with a .then function). Only non-nil error values block a
+                   submit: returning nil, false or {:name nil} allows it, but
+                   {:name false} is an error.
     :on-submit   - fn(values) -> nil or Promise
     :validate-on - nil | :submit | :blur. :submit (the default) validates only
                    when the form is submitted; :blur additionally re-validates
-                   when a field blurs.
+                   when a field blurs. On :blur, the validator runs over all
+                   values but only the blurred field's :errors entry is written
+                   back — other fields keep their existing errors untouched. A
+                   cross-field error (e.g. password-confirmation keyed on a
+                   different field) therefore surfaces when that field blurs or
+                   on submit, not from blurring an unrelated field. Overlapping
+                   blurs use the latest result for each field. Submitting or
+                   resetting discards a field's pending result, as does a
+                   change to its value while an async validator is running.
+                   Edits to other fields do not.
+                   :validating? stays true until all pending
+                   async validators (blur and submit) have settled.
 
   When :values is a plain map, it is captured once on first render — later
   changes to the same key (e.g. props re-rendering with a new :values map)
   do NOT reset the form. Pass an atom/cursor if you need reactive defaults;
-  un-dirtied fields will then follow changes to the watchable.
+  un-dirtied fields will then follow changes to the watchable, including
+  removed keys. Values set with set-values! or reset-form! stay until the
+  watchable next changes.
 
   Validator and submit failures (both sync throws and async rejections) are
-  funneled into :submit-error and reset :submitting? / :validating? to false.
+  funneled into :submit-error and reset :submitting? to false. :validating?
+  remains true if other async validators are still pending.
   :submit-error is cleared at the start of each new submit.
+
+  While an async validator is running, a user edit (a field's :onChange or
+  edit-field!) stops the submit: :on-submit does not run and :submit-error is
+  an ex-info with :type :cljs.react.form/values-changed. reset-form! stops it
+  with no error. Other value changes, including set-values!, do not stop it;
+  :on-submit receives the values that were validated. Without an async
+  validator, edits and resets do not stop a submit.
 
   Throws ex-info `:type :cljs.react.form/invalid-validate-on` if :validate-on
   is anything other than nil, :submit, or :blur."}
@@ -421,20 +448,32 @@
     (on-submit handle submit-fn)  - override with a specific submit fn.
 
   Both arities call `.preventDefault` on the event, run validation, and then
-  invoke the submit fn with the current :values. While a submit is in flight
-  (:submitting? true), further submits are ignored — clicking the submit
-  button twice will not run on-submit twice."}
+  invoke the submit fn with the values that were validated. Validation errors
+  prevent that call, as does an edit or reset during async validation (see
+  `use-form`). While a submit is in flight (:submitting? true), further
+  submits are ignored — clicking the submit button twice will not run
+  on-submit twice."}
   on-submit form/on-submit)
 (def ^{:doc "Reset the form to its initial values, clearing errors, dirty/touched flags,
   and submit state.
 
   Arities:
     (reset-form! handle)         - reset to the initial :values from opts.
-    (reset-form! handle values)  - reset to the supplied values map instead."}
+    (reset-form! handle values)  - reset to the supplied values map instead.
+
+  Stops a submit whose async validator is still running."}
   reset-form! form/reset-form!)
 (def ^{:doc "Replace the form's `:values` map. Does not touch errors or any flags
-  (`:dirty`, `:touched`, `:submitting?`, ...) — call `reset-form!` for that."}
+  (`:dirty`, `:touched`, `:submitting?`, ...) — call `reset-form!` for that.
+
+  Values changed this way count as background updates: they do not stop a
+  submit or clear `:submitted?`. Use `edit-field!` for user input."}
   set-values! form/set-values!)
+(def ^{:doc "Record a user edit that sets a field to `value`, as its `:onChange` does.
+  Use it for controls that pass a plain value instead of a DOM event. Marks the
+  field dirty, clears `:submitted?` and stops a submit whose async validator is
+  still running."}
+  edit-field! form/edit-field!)
 (def ^{:doc "Replace the form's `:errors` map. Field-keys with non-nil error values
   are also added to `:touched` so the errors are surfaced by `use-field`
   without the user having to blur each field first. Nil-valued keys are not
@@ -460,8 +499,8 @@
     :touched       — set of field-keys that have been blurred or submitted
     :validating?   — true while an async validator is in flight
     :submitting?   — true while a submit is in flight
-    :submitted?    — true after a submit completes successfully
-    :submit-error  — error from the most recent failed submit, or nil
+    :submitted?    — true after success until the user edits a field
+    :submit-error  — error from the most recent failed or stopped submit, or nil
 
   Advanced — prefer use-form-meta / use-field for reactive reads."}
   form-atom form/form-atom)

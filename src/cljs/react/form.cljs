@@ -37,8 +37,8 @@
     :touched       — set of field-keys that have been blurred or submitted
     :validating?   — true while an async validator is in flight
     :submitting?   — true while a submit is in flight
-    :submitted?    — true after a submit completes successfully
-    :submit-error  — error from the most recent failed submit, or nil
+    :submitted?    — true after success until the user edits a field
+    :submit-error  — error from the most recent failed or stopped submit, or nil
 
   Advanced — prefer `use-form-meta` / `use-field` for reactive reads."
   [^FormHandle h]
@@ -60,16 +60,39 @@
 
 (defn reset-form!
   "Reset the form to its initial values, clearing errors, dirty/touched flags,
-  and submit state. With a 2-arity call, reset to the supplied values instead."
+  and submit state. With a 2-arity call, reset to the supplied values instead.
+  Stops a submit whose async validator is still running."
   ([^FormHandle h]
    (reset! (.-form-atom h) (make-state (current-initial-values h))))
   ([^FormHandle h values]
    (reset! (.-form-atom h) (make-state values))))
 
 (defn set-values!
-  "Replace the form's `:values` map. Does not touch errors or flags."
+  "Replace the form's `:values` map. Does not touch errors or flags.
+
+  Values changed this way count as background updates: they do not stop a
+  submit or clear `:submitted?`. Use `edit-field!` for user input."
   [^FormHandle h values]
   (swap! (.-form-atom h) assoc :values values))
+
+(defn edit-field!
+  "Record a user edit that sets a field to `value`, as its `:onChange` does.
+  Use it for controls that pass a plain value instead of a DOM event. Marks the
+  field dirty, clears `:submitted?` and stops a submit whose async validator is
+  still running."
+  [^FormHandle h field-key value]
+  (swap! (.-form-atom h)
+         (fn [s]
+           (assoc s
+                  :values (assoc (:values s) field-key value)
+                  :submitted? false
+                  ::edits (assoc (::edits s) field-key value)
+                  :dirty  (conj (:dirty s) field-key)))))
+
+(defn- with-errors [state errors]
+  (-> state
+      (assoc :errors errors)
+      (update :touched into (keep (fn [[k v]] (when (some? v) k)) errors))))
 
 (defn set-errors!
   "Replace the form's `:errors` map. Field-keys with **non-nil** error values
@@ -78,12 +101,7 @@
   (e.g. `{:email nil}` to clear that error specifically) are not touched —
   touched-ness tracks user interaction, not error presence."
   [^FormHandle h errors]
-  (swap! (.-form-atom h)
-         (fn [s]
-           (-> s
-               (assoc :errors errors)
-               (update :touched into
-                       (keep (fn [[k v]] (when (some? v) k)) errors))))))
+  (swap! (.-form-atom h) with-errors errors))
 
 (defn clear-errors!
   "Clear all field errors and any `:submit-error`."
@@ -103,6 +121,24 @@
   (when validate
     (try (validate v)
          (catch :default e (js/Promise.reject e)))))
+
+(defn- async-result? [^js result]
+  (and (some? result) (fn? (.-then result))))
+
+(defn- same-value? [a b]
+  (or (= a b) (js/Object.is a b)))
+
+(defn- user-changed?
+  "True when the user's last edit to any field since the submit began differs
+  from that field's value in `submitted`."
+  [state submitted]
+  (boolean (some (fn [[k v]] (not (same-value? (get submitted k) v)))
+                 (::edits state))))
+
+(defn- errors-for-unchanged-fields [errors submitted values]
+  (into {}
+        (filter (fn [[k _]] (same-value? (get submitted k) (get values k))))
+        (or errors {})))
 
 (defn- field-snap [state field-key]
   {:value (get (:values state) field-key)
@@ -152,7 +188,7 @@
     (swap! form-atom
            (fn [s]
              (cond-> (assoc-in s [::latest-validation scope] token)
-               (instance? js/Promise result)
+               (async-result? result)
                (-> (update ::pending-validations (fnil conj #{}) token)
                    (assoc :validating? true)))))
     token))
@@ -184,24 +220,25 @@
         ;; the form-atom contract), which is what gates error visibility. A
         ;; field the user is still typing into should not flash its error.
         on-change (fn [^js e]
-                    (let [val (extract-fn e)]
-                      (swap! form-atom
-                             (fn [s]
-                               (assoc s
-                                      :values (assoc (:values s) field-key val)
-                                      :dirty  (conj (:dirty s) field-key))))))
+                    (edit-field! handle field-key (extract-fn e)))
         on-blur   (fn [_e]
                     (swap! form-atom update :touched conj field-key)
                     (when (= :blur (:validate-on @opts-ref))
                       (when-let [validate (:validate @opts-ref)]
-                        (let [result (call-validator validate (:values @form-atom))
+                        (let [values (:values @form-atom)
+                              result (call-validator validate values)
                               scope [:blur field-key]
-                              token (begin-validation! form-atom scope result)]
+                              token (begin-validation! form-atom scope result)
+                              stale? (fn [s]
+                                       (and (async-result? result)
+                                            (not (same-value? (get values field-key)
+                                                              (get (:values s) field-key)))))]
                           (-> (js/Promise.resolve result)
                               (.then (fn [errs]
                                        (finish-validation! form-atom scope token
-                                         #(assoc-in % [:errors field-key]
-                                                      (get errs field-key)))))
+                                         #(if (stale? %)
+                                            %
+                                            (assoc-in % [:errors field-key] (get errs field-key))))))
                               ;; Blur does not surface validator exceptions.
                               (.catch (fn [_err]
                                         (finish-validation! form-atom scope token identity))))))))]
@@ -216,7 +253,10 @@
 
   opts map:
     :values      - initial values map, or a watchable (atom/cursor) for reactive defaults
-    :validate    - fn(values) -> errors-map or Promise<errors-map>
+    :validate    - fn(values) -> errors-map or a promise of one (any object
+                   with a .then function). Only non-nil error values block a
+                   submit: returning nil, false or {:name nil} allows it, but
+                   {:name false} is an error.
     :on-submit   - fn(values) -> nil or Promise
     :validate-on - nil | :submit | :blur. :submit (the default) validates only
                    when the form is submitted; :blur additionally re-validates
@@ -226,19 +266,31 @@
                    cross-field error (e.g. password-confirmation keyed on a
                    different field) therefore surfaces when that field blurs or
                    on submit, not from blurring an unrelated field. Overlapping
-                   blurs use the latest result for each field; reset invalidates
-                   pending results. :validating? stays true until all pending
+                   blurs use the latest result for each field. Submitting or
+                   resetting discards a field's pending result, as does a
+                   change to its value while an async validator is running.
+                   Edits to other fields do not.
+                   :validating? stays true until all pending
                    async validators (blur and submit) have settled.
 
   When :values is a plain map, it is captured once on first render — later
   changes to the same map key (e.g. props re-rendering with a new :values)
   do NOT reset the form. Pass an atom/cursor if you need reactive defaults;
-  un-dirtied fields will then follow changes to the watchable.
+  un-dirtied fields will then follow changes to the watchable, including
+  removed keys. Values set with set-values! or reset-form! stay until the
+  watchable next changes.
 
   Validator and submit failures (both sync throws and async rejections) are
   funneled into :submit-error and reset :submitting? to false. :validating?
   remains true if other async validators are still pending.
   :submit-error is cleared at the start of each new submit.
+
+  While an async validator is running, a user edit (a field's :onChange or
+  edit-field!) stops the submit: :on-submit does not run and :submit-error is
+  an ex-info with :type :cljs.react.form/values-changed. reset-form! stops it
+  with no error. Other value changes, including set-values!, do not stop it;
+  :on-submit receives the values that were validated. Without an async
+  validator, edits and resets do not stop a submit.
 
   Throws ex-info :type :cljs.react.form/invalid-validate-on if :validate-on
   is anything other than nil, :submit, or :blur."
@@ -252,11 +304,13 @@
                            (pr-str validate-on) ")")
                       {:type ::invalid-validate-on :got validate-on}))))
   (let [values     (:values opts)
-        handle-ref (hook/use-ref nil)]
+        handle-ref (hook/use-ref nil)
+        defaults-ref (hook/use-ref nil)]
     ;; Initialize once. `initial` is computed inside the guard so the
     ;; `@values` deref of a watchable doesn't run on every render.
     (when (nil? @handle-ref)
       (let [initial (unwrap-values values)]
+        (reset! defaults-ref initial)
         (reset! handle-ref
                 (FormHandle. (atom (make-state initial))
                              (atom opts)))))
@@ -277,19 +331,20 @@
                   ;; Fresh JS object per effect setup — identity-keyed, no
                   ;; gensym global-counter touch / symbol allocation. Same
                   ;; pattern as use-selector's subscribe key.
-                  key       #js {}]
-              (add-watch watchable-values key
-                (fn [_ _ _ new-vals]
-                  (swap! form-atom
-                         (fn [s]
-                           (let [dirty (:dirty s)]
-                             (update s :values
-                                     (fn [current]
-                                       (reduce-kv
-                                         (fn [acc k v]
-                                           (if (contains? dirty k) acc (assoc acc k v)))
-                                         current
-                                         new-vals))))))))
+                  key       #js {}
+                  reconcile! (fn [defaults]
+                               (let [previous @defaults-ref]
+                                 (when (not= previous defaults)
+                                   (reset! defaults-ref defaults)
+                                   (swap! form-atom
+                                     (fn [{:keys [dirty] :as s}]
+                                       (let [removed (remove #(or (contains? defaults %) (contains? dirty %))
+                                                             (keys previous))]
+                                         (update s :values
+                                                 #(merge (apply dissoc % removed)
+                                                         (apply dissoc defaults dirty)))))))))]
+              (add-watch watchable-values key (fn [_ _ _ _] (reconcile! @watchable-values)))
+              (reconcile! @watchable-values)
               #(remove-watch watchable-values key))
             js/undefined))
         [watchable-values]))
@@ -383,6 +438,7 @@
                           (if (:submitting? s)
                             s
                             (-> s
+                                (dissoc ::latest-validation ::edits)
                                 (update :touched into (keys (:values s)))
                                 (assoc :submit-error nil
                                        :submitting?  true
@@ -394,6 +450,7 @@
       (let [v        (:values new-s)
             validate (:validate @(.-opts-ref handle))
             vresult  (call-validator validate v)
+            async?   (async-result? vresult)
             token    (begin-validation! form-atom :submit vresult)
             ;; Apply f to the state only while this submit is still current.
             ;; A reset-form! mid-flight drops :submit-id, so a late completion
@@ -402,13 +459,28 @@
         (-> (js/Promise.resolve vresult)
             (.then (fn [errs]
                      (finish-validation! form-atom :submit token identity)
-                     (if (and errs (pos? (count errs)))
-                       (finish! #(assoc % :errors errs :submitting? false))
-                       (-> (js/Promise.resolve (when submit-fn (submit-fn v)))
-                           (.then (fn [_]
-                                    (finish! #(assoc % :submitting? false :submitted? true))))
-                           (.catch (fn [err]
-                                     (finish! #(assoc % :submitting? false :submit-error err))))))))
+                     (let [state   @form-atom
+                           reset?  (and async? (not= id (:submit-id state)))
+                           edited? (and async? (user-changed? state v))]
+                       (cond
+                         reset? nil
+
+                         edited?
+                         (finish! #(assoc (with-errors % (merge (:errors %)
+                                                               (errors-for-unchanged-fields errs v (:values %))))
+                                          :submitting? false
+                                          :submit-error
+                                          (ex-info "Form values changed during validation. Submit again."
+                                                   {:type ::values-changed})))
+
+                         (and errs (some some? (vals errs)))
+                         (finish! #(assoc (with-errors % errs) :submitting? false))
+
+                         :else
+                         (-> (js/Promise.resolve (when submit-fn (submit-fn v)))
+                             (.then (fn [_]
+                                      (finish! #(assoc % :submitting? false
+                                                         :submitted? (not (user-changed? % v)))))))))))
             (.catch (fn [err]
                       (finish-validation! form-atom :submit token identity)
                       (finish! #(assoc % :submitting? false :submit-error err)))))))))
@@ -420,9 +492,11 @@
   2-arity: override with a specific submit fn.
 
   Both arities call `.preventDefault` on the event, run validation, and then
-  invoke the submit fn with the current :values. While a submit is in flight
-  (:submitting? true), further submits are ignored — clicking the submit
-  button twice will not run on-submit twice."
+  invoke the submit fn with the values that were validated. Validation errors
+  prevent that call, as does an edit or reset during async validation (see
+  `use-form`). While a submit is in flight (:submitting? true), further
+  submits are ignored — clicking the submit button twice will not run
+  on-submit twice."
   ([^FormHandle handle]
    (fn [^js e]
      (.preventDefault e)

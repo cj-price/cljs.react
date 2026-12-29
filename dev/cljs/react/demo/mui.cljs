@@ -43,7 +43,7 @@
 ;; ── 1. Buttons ───────────────────────────────────────────────────────────────
 
 (defnc ButtonsDemo []
-  (Stack {:direction "row" :spacing 2 :flexWrap "wrap" :useFlexGap true}
+  (Stack {:direction "row" :spacing 2 :sx {:flexWrap "wrap"} :useFlexGap true}
     (Button {:variant "contained" :color "primary"}   "Contained")
     (Button {:variant "outlined"  :color "primary"}   "Outlined")
     (Button {:variant "text"      :color "primary"}   "Text")
@@ -96,7 +96,7 @@
     (CardContent {}
       (Typography {:variant "h6" :component "div" :sx {:mb 1}}
         "ClojureScript + MUI")
-      (Typography {:variant "body2" :color "text.secondary"}
+      (Typography {:variant "body2" :color "textSecondary"}
         "Adapted MUI components composed like defnc components. CardContent "
         "and CardActions are nested exactly like plain HTML elements."))
     (CardActions {}
@@ -108,7 +108,7 @@
   (CardContent {}
     (Typography {:variant \"h6\" :component \"div\"}
       \"ClojureScript + MUI\")
-    (Typography {:variant \"body2\" :color \"text.secondary\"}
+    (Typography {:variant \"body2\" :color \"textSecondary\"}
       \"Card content...\"))
   (CardActions {}
     (Button {:size \"small\" :variant \"contained\"}
@@ -119,7 +119,7 @@
 
 (defnc DialogDemo []
   (let [open? (use-state false)]
-    (Stack {:spacing 2 :alignItems "flex-start"}
+    (Stack {:spacing 2 :sx {:alignItems "flex-start"}}
       (Button {:variant "outlined"
                :onClick #(reset! open? true)}
         "Open Dialog")
@@ -152,7 +152,8 @@
 
 (defnc StackDemo []
   (Stack {:spacing 2}
-    (Stack {:direction "row" :spacing 1 :alignItems "center" :flexWrap "wrap" :useFlexGap true}
+    (Stack {:direction "row" :spacing 1 :useFlexGap true
+            :sx {:alignItems "center" :flexWrap "wrap"}}
       (Typography {:variant "subtitle2" :sx {:minWidth 60}} "Chips:")
       (Chip {:label "Alpha"   :color "primary"})
       (Chip {:label "Beta"    :color "secondary"})
@@ -182,7 +183,7 @@
   (Section
     (SectionTitle {} "🎨 MUI Components")
     (Muted {:style {:marginBottom "1.5rem"}}
-      "Material UI v6 components, each wrapped once with `adapt` and then "
+      "Material UI components, each wrapped once with `adapt` and then "
       "called like a defnc component. Any JS React component also works "
       "directly as a :tag value on Element. These are styled by MUI's own "
       "`sx` prop, not by cljs.react.sx.")

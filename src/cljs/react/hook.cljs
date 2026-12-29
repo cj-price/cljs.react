@@ -13,7 +13,7 @@
   (-deref [_] (aget arr 0))
 
   IReset
-  (-reset! [_ v] ((aget arr 1) v) v)
+  (-reset! [_ v] ((aget arr 1) (if (fn? v) (fn [_] v) v)) v)
 
   ISwap
   (-swap! [_ f]        ((aget arr 1) f))
@@ -56,6 +56,11 @@
         (set! (.-arr state) #js [c])))
     (.-arr state)))
 
+(defn- effect-with-cleanup [effect-fn]
+  (fn []
+    (let [cleanup (effect-fn)]
+      (if (fn? cleanup) cleanup js/undefined))))
+
 (defn use-effect
   "React.useEffect with CLJS structural equality on the deps vector.
 
@@ -66,9 +71,9 @@
 
   Returns nil. Pass `[]` to run once on mount, omit to run after every render."
   ([effect-fn]
-   (react/useEffect effect-fn))
+   (react/useEffect (effect-with-cleanup effect-fn)))
   ([effect-fn deps]
-   (react/useEffect effect-fn (cljs-deps deps))))
+   (react/useEffect (effect-with-cleanup effect-fn) (cljs-deps deps))))
 
 (defn use-callback
   "React.useCallback with CLJS structural equality on deps. Returns the same
@@ -99,9 +104,9 @@
     effect-fn - 0-arity fn; may return a cleanup fn (or nil)
     deps      - optional vector of dependencies"
   ([effect-fn]
-   (react/useLayoutEffect effect-fn))
+   (react/useLayoutEffect (effect-with-cleanup effect-fn)))
   ([effect-fn deps]
-   (react/useLayoutEffect effect-fn (cljs-deps deps))))
+   (react/useLayoutEffect (effect-with-cleanup effect-fn) (cljs-deps deps))))
 
 (defprotocol ^:no-doc IReactRef
   (-react-ref [this]))

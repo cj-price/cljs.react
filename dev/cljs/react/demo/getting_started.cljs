@@ -41,7 +41,8 @@ npm install --save-dev shadow-cljs")
 
 (def ^:private main-cljs
   "(ns app.main
-  (:require [cljs.react.core :refer [defnc Element use-state]]
+  (:require-macros [cljs.react.core :refer [defnc]])
+  (:require [cljs.react.core :refer [Element use-state]]
             [cljs.react.dom :as dom]))
 
 (defnc App []

@@ -7,7 +7,9 @@ target/
 .cpcache/
 .nrepl-port
 .rebel_readline_history
-.clj-kondo/
+.clj-kondo/*
+!.clj-kondo/config.edn
+!.clj-kondo/hooks/
 .lsp/
 
 # Node.js
@@ -28,6 +30,9 @@ Thumbs.db
 
 # Benchmark baselines are per-machine; do not commit
 benchmark/baselines.edn
+
+# Claude Code
+.claude/settings.local.json
 
 # Nix / direnv / devenv
 .direnv/

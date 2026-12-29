@@ -142,7 +142,8 @@
   {:bgcolor :palette.primary.main
    :color :palette.primary.contrast-text
    :box-shadow 1
-   :&:hover {:color :palette.primary.contrast-text}})
+   :&:hover {:bgcolor :palette.primary.main
+             :color :palette.primary.contrast-text}})
 
 (defnc ThemeSwitch
   [{:keys [pref on-pref]}]
@@ -228,7 +229,8 @@
    :border-color :palette.primary.main
    :color :palette.primary.contrast-text
    :box-shadow 1
-   :&:hover {:color :palette.primary.contrast-text}})
+   :&:hover {:bgcolor :palette.primary.main
+             :color :palette.primary.contrast-text}})
 
 (defstyle nav-badge
   {:display :inline-flex :align-items :center :justify-content :center

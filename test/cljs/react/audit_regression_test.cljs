@@ -190,6 +190,18 @@
           (.catch (fn [e] (is false (str "unexpected rejection: " e))))
           (.finally done)))))
 
+(deftest edits-invalidate-pending-blur-without-a-second-blur
+  (async done
+    (let [{:keys [pending handle blur result]} (blur-fixture)]
+      (blur)
+      (act #((:onChange (:field (.. result -result -current))) #js {:target #js {:value "edited"}}))
+      (-> (settle! pending 0 {:name "obsolete"})
+          (.then (fn []
+                   (is (empty? (:errors @(form/form-atom handle))))
+                   (is (false? (:validating? @(form/form-atom handle))))))
+          (.catch (fn [e] (is false (str e))))
+          (.finally done)))))
+
 (deftest reset-invalidates-pending-blur-test
   (async done
     (let [{:keys [pending handle blur]} (blur-fixture)]

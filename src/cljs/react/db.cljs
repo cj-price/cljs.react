@@ -104,10 +104,11 @@
     (DBProvider {} child)                          ; defaults to (atom {})
     (DBProvider {:value {:user nil}} child)        ; plain value, atom-ified
     (DBProvider {:value my-atom} child)            ; caller-owned atom"
-  [{:keys [value]} & children]
+  [{:keys [value key]} & children]
   (apply react/createElement
          db-provider-inner
-         #js {:value (if (nil? value) {} value)}
+         #js {:key (if (nil? key) js/undefined key)
+              :value (if (nil? value) {} value)}
          children))
 
 (defn use-db

@@ -216,6 +216,37 @@
        (sort-by first)
        (map second)))
 
+(defn- property-name [k]
+  (let [s (key-name k)
+        [_ vendor property] (re-matches #"(Webkit|Moz|ms|O)([A-Z].*)" s)]
+    (cond
+      (str/starts-with? s "--") s
+      vendor (str "-" (str/lower-case vendor) "-" (theme/kebab property))
+      :else (theme/kebab s))))
+
+(defn- overlay-declaration [old v]
+  (cond
+    (nil? old) v
+    (nil? v) old
+    (or (map? old) (map? v))
+    (merge-with #(if (nil? %2) %1 %2)
+                (if (map? old) old {:xs old})
+                (if (map? v) v {:xs v}))
+    :else v))
+
+(defn ^:no-doc normalize-part
+  ([sx] (normalize-part {} sx))
+  ([initial sx]
+   (reduce
+     (fn [out [k v]]
+       (let [s (key-name k)]
+         (if (or (str/starts-with? s "&") (str/starts-with? s "@"))
+           (assoc out s (if (map? v) (normalize-part (get out s {}) v) v))
+           (let [prop (property-name k)]
+             (reduce #(update %1 (name %2) overlay-declaration v)
+                     out (get shorthands prop [prop]))))))
+     initial (sorted-entries sx))))
+
 (def ^:private prop-name-re
   "A CSS property name, custom properties included. Property keys are spliced
   into rule text, so they are validated rather than trusted."
@@ -233,7 +264,7 @@
 
 (defn- add-decls
   [acc {:keys [at order selector]} raw-key v]
-  (let [ks    (theme/kebab raw-key)
+  (let [ks    (property-name raw-key)
         props (or (get shorthands ks) [ks])
         rk    [at selector]]
     (reduce
@@ -363,6 +394,18 @@
           (add-decls a ctx k v))))
     acc (sorted-entries sx)))
 
+(def ^:private negation-re #":not\((?:[^()]|\([^()]*\))*\)")
+
+(defn- interaction-order
+  "Sort weight: everything else, then active, then disabled. States inside
+  `:not(…)` do not count."
+  [selector]
+  (let [selector (str/replace selector negation-re "")]
+    (cond
+      (re-find #":disabled\b|\[disabled\]" selector) 2
+      (re-find #":active\b" selector) 1
+      :else 0)))
+
 (defn sx->rules
   "Normalize `sx` to a flat, deterministic vector of rules.
 
@@ -382,7 +425,7 @@
        (vals)
        (remove #(empty? (:decls %)))
        (sort-by (fn [{:keys [at order selector]}]
-                  [(if at 1 0) (or order 0) (or at "") selector]))
+                  [(if at 1 0) (or order 0) (or at "") (interaction-order selector) selector]))
        (vec)))
 
 (def ^:private hyphen-re #"-")

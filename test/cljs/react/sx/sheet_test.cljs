@@ -23,15 +23,12 @@
   []
   (some-> (node "data-cljs-react-sx") .-sheet .-cssRules array-seq))
 
-(defn- parsed-decls
-  "Property -> value for the base rule of `cls`, read back out of the CSSOM
-  rather than out of the string the compiler produced. Every string assertion
-  in these suites is a comparison against our own output; this is the only
-  thing that asks a real parser whether the CSS is CSS."
+(defn- parsed-style
   [cls]
-  (let [^js rule (first (filter #(= (str "." cls) (.-selectorText %))
-                                (css-rules)))
-        ^js decl (some-> rule .-style)]
+  (some-> (first (filter #(= (str "." cls) (.-selectorText %)) (css-rules))) .-style))
+
+(defn- parsed-decls [cls]
+  (let [^js decl (parsed-style cls)]
     (into {} (for [i (range (.-length decl))
                    :let [p (.item decl i)]]
                [p (.getPropertyValue decl p)]))))
@@ -306,6 +303,49 @@
           b (sheet/class-for {:color "goldenrod"} "0|1|2|3|4" [0 1 2 3 4])]
       (is (= a b)))))
 
+(deftest css-property-spelling-and-interaction-order
+  (let [c (cls-for {:WebkitLineClamp 2 "--myVar" "31px"
+                    :&:hover {:color "green"} :&:active {:color "red"}
+                    :&:disabled {:color "blue"}})
+        css (sheet-text)]
+    (is (str/includes? css "--myVar:31px"))
+    (is (str/includes? css "-webkit-line-clamp:2}"))
+    (is (= (cls-for {:-webkit-line-clamp 2}) (cls-for {:WebkitLineClamp 2})))
+    (is (< -1 (.indexOf css (str c ":hover")) (.indexOf css (str c ":active"))
+           (.indexOf css (str c ":disabled"))))))
+
+(deftest negated-states-do-not-set-interaction-order
+  (doseq [[hover active] [["&:hover:not(:disabled)" "&:active:not(:disabled)"]
+                          ["&:not(:disabled):hover" "&:active"]
+                          ["&:hover:not(:is(:disabled))" "&:active:not(:is(:disabled))"]
+                          ["&:hover:not([disabled])" "&:active:not([disabled])"]]]
+    (sheet/reset-sheet!)
+    (let [c (cls-for {hover {:color "green"} active {:color "red"}})
+          css (sheet-text)
+          at #(.indexOf css (str/replace % "&" (str "." c)))]
+      (is (< -1 (at hover) (at active)) css))))
+
+(deftest vendor-prefixes-are-hyphenated
+  (cls-for {:MozAppearance "none" :msTransform "none" :OTransition "none"})
+  (doseq [decl ["-moz-appearance:none" "-ms-transform:none" "-o-transition:none"]]
+    (is (str/includes? (sheet-text) decl))))
+
+(deftest alias-composition-is-right-biased
+  (doseq [[parts expected] [[[{:padding 3} {:p 2}] {:padding 2}]
+                            [[{:p 2} {:padding 3}] {:padding 3}]
+                            [[{:ml 2} {:mx 3}] {:mx 3}]
+                            [[{:mx 3 :ml 2}] {:margin-left 2 :margin-right 3}]
+                            [[{:padding 2 :pt 3} {:p 4}] {:padding 4 :pt 3}]
+                            [[{:mx {:xs 1 :md 2} :ml 3}]
+                             {:margin-left {:xs 3 :md 2} :margin-right {:xs 1 :md 2}}]
+                            [[{:px 1 :pl nil}] {:px 1}]
+                            [[{:&:hover {:color "red"} "&:hover" {:p 1}}]
+                             {:&:hover {:color "red" :p 1}}]
+                            [[{:&:hover {:backgroundColor "red"}} {"&:hover" {:bgcolor "blue"}}]
+                             {:&:hover {:background-color "blue"}}]
+                            [[{:padding {:xs 1 :md 2}} {:p {:md 3}}] {:p {:xs 1 :md 3}}]]]
+    (is (= (cls-for expected) (sheet/class-for-composed parts bpk bps)) (pr-str parts))))
+
 (deftest css-survives-a-real-parser-test
   ;; The gap that let a whole family of bugs ship green: every other CSS
   ;; assertion in these suites compares our output against our own
@@ -316,12 +356,14 @@
                         [{:width 300 :height 20}  ["width" "height"]]
                         [{:content "say \"hi\""}  ["content"]]
                         [{:content :hi}           ["content"]]
-                        [{:opacity 0.5}           ["opacity"]]
-                        [{:border "1px solid red"} ["border-color"]]]]
+                        [{:opacity 0.5}           ["opacity"]]]]
       (let [decls (parsed-decls (cls-for sx))]
         (doseq [p props]
           (is (contains? decls p)
               (str (pr-str sx) " -> parsed " (pr-str decls)))))))
+
+  (testing "border shorthand retains its color even when the parser enumerates sides"
+    (is (= "red" (.getPropertyValue (parsed-style (cls-for {:border "1px solid red"})) "border-color"))))
 
   (testing "var()-valued declarations reach the sheet"
     ;; jsdom's cssstyle DROPS `calc(var(--cx-spacing) * 1)` — valid in every

@@ -23,6 +23,9 @@ Pin a [release tag](https://github.com/cj-price/cljs.react/releases) and its
 commit sha; `clj -X:deps find-versions :lib io.github.cj-price/cljs.react`
 lists them. Tracking a plain `:git/sha` from trunk also works.
 
+Requires Java 21 or newer. The library brings in ClojureScript 1.12 and
+shadow-cljs 3, so use shadow-cljs 3 from npm too.
+
 Add React as a peer dep in `package.json` (pnpm, npm, or yarn):
 
 ```json
@@ -38,7 +41,8 @@ Add React as a peer dep in `package.json` (pnpm, npm, or yarn):
 
 ```clojure
 (ns app.main
-  (:require [cljs.react.core :refer [defnc Element use-state]]
+  (:require-macros [cljs.react.core :refer [defnc]])
+  (:require [cljs.react.core :refer [Element use-state]]
             [cljs.react.dom :as dom]))
 
 (defnc Counter [{:keys [initial]}]
@@ -120,11 +124,38 @@ component, where the pending flag of `use-transition` isn't needed.
 | `on-submit` | Build the `onSubmit` event handler for a `FormHandle` |
 | `reset-form!` | Reset values to initial; clear errors / dirty / touched / submit state |
 | `set-values!` | Replace the form's `:values` map |
-| `set-errors!` | Replace `:errors` (and mark each keyed field touched) |
+| `edit-field!` | Set one field's value as a user edit, for controls without DOM events |
+| `set-errors!` | Replace `:errors` and touch fields with non-nil errors |
 | `clear-errors!` | Clear all field errors and `:submit-error` |
 | `touch-field!` | Mark a single field touched so its error renders |
 | `form-atom` | Raw form-state atom (testing/devtools); `@(form-atom h)` for a snapshot |
 | `form-opts` | Current `:use-form` opts map |
+
+An atom or cursor passed as `:values` updates pristine fields, including removals.
+Values from `set-values!` or `reset-form!` stay until that source next changes.
+Only user edits clear `:submitted?`. Submit exposes non-nil errors even for fields missing
+from the initial values. Returning `nil`, `false` or `{:name nil}` means no error;
+`{:name false}` is an error.
+
+A submit can be stopped only while an async validator is running:
+
+- A user edit stops it and sets `:submit-error` to an ex-info of type
+  `:cljs.react.form/values-changed`. Show that message with `:role "alert"` so
+  the user knows to submit again.
+- `reset-form!` stops it silently.
+- Other value changes, such as a source update or `set-values!`, do not stop it.
+  `:on-submit` receives the values that were validated.
+
+A field's `:onChange` expects a DOM event. If a control passes a plain value,
+as many date pickers do, use `edit-field!`:
+
+```clojure
+(DatePicker {:value    (:value date-field)
+             :onChange #(edit-field! form :date %)})
+```
+
+Both count as user edits; `set-values!` does not. Nothing cancels a request
+already sent.
 
 ### DOM mount (cljs.react.dom)
 
@@ -204,6 +235,9 @@ so screen readers announce the error when it appears:
   (RiskyChild))
 ```
 
+If the fallback itself throws, a plain error message replaces it until the
+boundary remounts. Change the boundary's `:key` to try again.
+
 ### The sx dialect
 
 `use-sx` takes a map of CSS declarations and returns a class name. There is
@@ -256,6 +290,9 @@ selectors need an explicit `&`; **string keys are the primary spelling**
 reader behaviour that is tolerated rather than specified. A bare selector key
 like `:.child` is rejected with `ex-info` `::invalid-nested-key` rather than
 implicitly prefixed — that rejection is what keeps responsive maps unambiguous.
+CSS custom properties preserve case. At equal specificity in the same block,
+active styles follow hover styles and disabled styles come last. States inside
+`:not(…)` do not affect the order.
 
 Responsive values use the object form only: `{:width {:xs "100%" :md 300}}`.
 `:xs` is the base rule; the rest emit mobile-first `min-width` blocks.
@@ -268,6 +305,8 @@ Vectors compose: `(use-sx [card (when active? active) {:mt 2}])` drops nils and
 every generated rule is anchored on a single generated class, so two sx classes
 on one element resolve by stylesheet insertion order (registration order, not
 authoring order) and `[a b]` would render identically to `[b a]`.
+Aliases expand before merging, so `[{:padding 3} {:p 2}]` sets padding to 2.
+A separate longhand such as `:padding-top` still overrides `:padding`.
 
 Function-valued sx (`(fn [theme] …)`) is deliberately unsupported: it would make
 generated CSS depend on arbitrary theme values and collapse the cache to
@@ -602,6 +641,8 @@ ref/path. `StateAtom` is `=`-stable only when both its slot and snapshot value
 are unchanged by `=`. All can go directly in `use-effect` / `use-memo` /
 `use-callback` deps, but `[state]` tracks value changes, whereas `[ref]` and
 `[cursor]` do not track changes to their dereferenced contents.
+In a memoized child, use `use-atom` on a cursor, call `use-db` there, or pass
+the dereferenced value. Dereferencing a stable cursor alone does not subscribe.
 
 ## Troubleshooting
 
@@ -681,8 +722,13 @@ and `bb` tasks. With direnv installed, `direnv allow` loads the environment on
 ```bash
 bb dev    # watch + compile demo → http://localhost:9011
 bb test   # compile and run test suite
+bb check  # lint and run the tests
 bb bench  # run performance benchmarks
 ```
+
+`bb bench-baseline` saves a machine-local snapshot. `bb bench --compare-baseline`
+reports changes in mean time against it. Use `bb bench-regression HEAD` for a
+repeated comparison with the current commit.
 
 Test suite uses `cljs.test` + `@testing-library/react` + `global-jsdom`; the
 `:test` build runs under Node.

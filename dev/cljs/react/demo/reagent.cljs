@@ -77,4 +77,4 @@
      (Stack {:gap 1 :align :flex-start}
        (Element {:tag ReactifiedParent})
        (Caption {:className (use-sx {:font-style :italic})}
-         "The blue Chip is a defnc component living inside Reagent hiccup.")))))
+         "The Chip is a defnc component living inside Reagent hiccup.")))))
