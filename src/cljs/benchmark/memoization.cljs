@@ -1,7 +1,8 @@
 (ns cljs.benchmark.memoization
   (:require [cljs.benchmark.baseline :as baseline]
             [cljs.benchmark.utils :as utils]
-            [goog.object :as gobj]))
+            ["react" :as react]
+            [cljs.react.component :as component]))
 
 ;; ============================================================================
 ;; Test Data
@@ -15,19 +16,7 @@
 (def props-deep-2 {:user {:name "Alice" :profile {:age 30 :hobbies ["reading" "coding"]}}})
 (def props-deep-3 {:user {:name "Bob" :profile {:age 25 :hobbies ["gaming"]}}})
 
-;; ============================================================================
-;; Equality Functions (mirroring memo-component implementation)
-;; ============================================================================
-
-(defn cljs-are-equal?
-  "CLJS structural equality check (used by memo-component)"
-  [prev-js-props next-js-props]
-  (let [prev-props (gobj/get prev-js-props "cljsProps")
-        next-props (gobj/get next-js-props "cljsProps")
-        prev-children (gobj/get prev-js-props "children")
-        next-children (gobj/get next-js-props "children")]
-    (and (= prev-props next-props)
-         (identical? prev-children next-children))))
+(def cljs-are-equal? (.-compare (component/memo-component identity)))
 
 ;; ============================================================================
 ;; Memoization Benchmarks
@@ -98,6 +87,17 @@
              #(baseline/equality-check-shallow same-js same-js)
              {:iterations 100000}))))
 
+(defn bench-element-tree []
+  (let [tree (fn [] #js {:children (react/createElement "div" #js {:style #js {:color "red"}}
+                                      (react/createElement "b" nil "a"))})
+        a (tree)
+        b (tree)]
+    (merge {:id :memoization/element-tree
+            :category :memoization
+            :name "Equality Check - Fresh Element Tree"}
+           (utils/bench-compare #(cljs-are-equal? a b)
+                                #(baseline/equality-check-shallow a b)))))
+
 ;; ============================================================================
 ;; Suite Runner
 ;; ============================================================================
@@ -109,4 +109,5 @@
    (bench-equality-shallow-miss)
    (bench-equality-deep-hit)
    (bench-equality-deep-miss)
-   (bench-equality-identity)])
+   (bench-equality-identity)
+   (bench-element-tree)])

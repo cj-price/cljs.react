@@ -257,10 +257,11 @@
   Like `BaselineProvider`, the `:root` block has no unmount cleanup: a torn-down
   React root leaves the last theme's custom properties in place for the rest of
   the session."
-  [{:keys [theme scoped? as className]} & children]
+  [{:keys [theme scoped? as className key]} & children]
   (apply react/createElement
          theme-provider-inner
-         #js {:theme (or theme {})
+         #js {:key (if (nil? key) js/undefined key)
+              :theme (or theme {})
               :scoped (boolean scoped?)
               ;; Normalized once, here: `:none` was compared as a raw keyword
               ;; while every other legal value arrived as a string tag, so
@@ -329,10 +330,11 @@
   `button`), and the sheet is append-only with no unmount cleanup — mounting
   it anywhere styles the whole document for the rest of the session. Mount it
   once at your app root, or not at all. There is no scoped baseline."
-  [{:keys [body? enable-color-scheme?]} & children]
+  [{:keys [body? enable-color-scheme? key]} & children]
   (apply react/createElement
          baseline-inner
-         #js {:css (str reset-css
+         #js {:key (if (nil? key) js/undefined key)
+              :css (str reset-css
                         (when body? body-css)
                         (when enable-color-scheme? color-scheme-css))}
          children))

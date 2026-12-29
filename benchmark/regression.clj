@@ -69,6 +69,9 @@
         regressions (filter :regressed rows)
         only-cur (remove #(contains? base %) (keys cur))
         only-base (remove #(contains? cur %) (keys base))]
+    (when (empty? ids)
+      (println "No matching benchmark IDs to compare.")
+      (System/exit 2))
     (println (format "%-36s %11s %11s %8s %6s  %s" "bench (best-of-N)" "base(ns)" "cur(ns)" "ratio" "tol" "status"))
     (println (apply str (repeat 84 \-)))
     (doseq [r rows]

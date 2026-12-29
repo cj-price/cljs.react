@@ -49,7 +49,7 @@
         display-name (str name)
         props-sym (if (empty? arg-vec) '_ (first arg-vec))
         ;; Pick the memo wrapper + element constructor per option.
-        ;; :as-element uses raw JS props (react/createElement + clj->js-props),
+        ;; :as-element uses raw JS props via *create-element* + clj->js-props;
         ;; default and :forward-ref both wrap props into cljsProps via create-cljs-element.
         memo-wrapper (case options
                        :as-element   'cljs.react.component/memo-component-js
@@ -57,11 +57,11 @@
                        'cljs.react.component/memo-component)
         build-fn (if (= options :as-element)
                    '(fn
-                      ([memoized#] (react/createElement memoized# nil))
+                      ([memoized#] (cljs.react.component/*create-element* memoized# nil))
                       ([memoized# props#]
-                       (react/createElement memoized# (cljs.react.component/clj->js-props props#)))
+                       (cljs.react.component/*create-element* memoized# (cljs.react.component/clj->js-props props#)))
                       ([memoized# props# & children#]
-                       (apply react/createElement memoized#
+                       (apply cljs.react.component/*create-element* memoized#
                               (cljs.react.component/clj->js-props props#)
                               children#)))
                    '(fn

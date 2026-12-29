@@ -36,8 +36,8 @@
   (let [icon-cls (use-sx {:color :palette.error.light})
         text-cls (use-sx {:font-size "0.875rem" :color :palette.error.main})]
     (when error
-      (Row {:gap 0.75 :role "alert"}
-        (Span {:className icon-cls} "⚠")
+      (Row {:gap 0.75 :wrap? false :role "alert"}
+        (Span {:className icon-cls :aria-hidden "true"} "⚠")
         (Span {:className text-cls} error)))))
 
 (defnc FieldHeader
@@ -59,7 +59,7 @@
     (DirtyPill {:dirty dirty})))
 
 (defnc FormFieldInput
-  [{:keys [value error dirty onChange onBlur label type placeholder]}]
+  [{:keys [value error dirty onChange onBlur label type placeholder children]}]
   ;; The id is minted HERE and threaded both ways, so the association is the
   ;; component's job rather than every caller's. Without it the label was a
   ;; sibling two levels up the tree and the input's only accessible name was
@@ -67,7 +67,7 @@
   (let [id     (use-id)
         err-id (str id "-error")]
     (Stack {:gap 1}
-      (FieldHeader {:label label :dirty dirty :htmlFor id})
+      (apply FieldHeader {:label label :dirty dirty :htmlFor id} children)
       (TextInput {:id id
                   :type (or type "text")
                   :placeholder placeholder
@@ -81,15 +81,18 @@
 
 (defnc FormSubmitBtn
   [{:keys [f label]}]
-  (let [{:keys [submitting? submitted?]} (use-form-meta f)]
-    (Btn {:type "submit"
-          :full? true
-          :variant (if submitted? :success :primary)
-          :disabled (or submitting? submitted?)}
-      (cond
-        submitted?  "✓ Submitted!"
-        submitting? "Submitting…"
-        :else       label))))
+  (let [{:keys [submitting? submitted? submit-error]} (use-form-meta f)]
+    (Stack {:gap 1}
+      (Btn {:type "submit"
+            :full? true
+            :variant (if submitted? :success :primary)
+            :disabled (or submitting? submitted?)}
+        (cond
+          submitted?  "✓ Submitted!"
+          submitting? "Submitting…"
+          :else       label))
+      (ErrorLine {:error (when submit-error
+                           (or (ex-message submit-error) (str submit-error)))}))))
 
 (defnc FormCheckboxInput
   [{:keys [checked error dirty onChange onBlur label]}]
@@ -202,8 +205,9 @@
 
 (defnc FormValidatingIndicator [{:keys [f]}]
   (let [{:keys [validating?]} (use-form-meta f)]
-    (when validating?
-      (Pill {:tone :info} "Checking…"))))
+    (Row {:role "status"}
+      (when validating?
+        (Pill {:tone :info} "Checking…")))))
 
 (defn- validate-username-async [{:keys [username]}]
   (js/Promise.
@@ -218,20 +222,11 @@
                       {:values      {:username ""}
                        :validate-on :blur
                        :validate    validate-username-async})
-        username-fp (use-field f :username)
-        username-id (use-id)]
+        username-fp (use-field f :username)]
     (Form {:onSubmit (on-submit f)}
       (Stack {:gap 2.5}
-        (Stack {:gap 1}
-          (FieldHeader {:label "Username" :htmlFor username-id}
-            (FormValidatingIndicator {:f f}))
-          (TextInput {:id username-id
-                      :placeholder "Try \"taken\""
-                      :value (or (:value username-fp) "")
-                      :error? (boolean (:error username-fp))
-                      :onChange (:onChange username-fp)
-                      :onBlur (:onBlur username-fp)})
-          (ErrorLine {:error (:error username-fp)}))
+        (FormFieldInput (assoc username-fp :label "Username" :placeholder "Try \"taken\"")
+          (FormValidatingIndicator {:f f}))
         (FormSubmitBtn {:f f :label "Check Availability"})))))
 
 ;;;; Reactive Defaults Demo

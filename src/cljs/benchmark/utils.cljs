@@ -2,6 +2,7 @@
   (:require [clojure.string :as string]
             [cljs.reader :as reader]
             ["fs" :as fs]
+            ["react" :as react]
             ["path" :as path]))
 
 ;; ============================================================================
@@ -112,14 +113,8 @@
 (defn write-edn-file
   "Write ClojureScript data structure to EDN file"
   [file-path data]
-  (try
-    (let [dir-path (path/dirname file-path)]
-      ;; Ensure directory exists
-      (.mkdirSync fs dir-path #js {:recursive true})
-      ;; Write file
-      (.writeFileSync fs file-path (pr-str data) "utf8"))
-    (catch js/Error e
-      (println "Error writing" file-path ":" (.-message e)))))
+  (.mkdirSync fs (path/dirname file-path) #js {:recursive true})
+  (.writeFileSync fs file-path (pr-str data) "utf8"))
 
 (defn read-thresholds
   "Load threshold configuration from benchmark/thresholds.edn"
@@ -132,13 +127,26 @@
   []
   (read-edn-file "benchmark/baselines.edn"))
 
+(defn baseline-changes [results saved]
+  (let [changes (into {}
+                      (for [{:keys [id mean-ns]} results
+                            :let [base (get-in saved [id :mean-ns])]
+                            :when (and (js/Number.isFinite base) (pos? base))]
+                        [id (* 100 (/ (- mean-ns base) base))]))]
+    (when (empty? changes)
+      (throw (js/Error. "No comparable saved benchmarks. Run bb bench-baseline first.")))
+    changes))
+
+(defn- package-version []
+  (.-version (js/JSON.parse (.readFileSync fs "package.json" "utf8"))))
+
 (defn write-baselines
   "Save baseline measurements to benchmark/baselines.edn"
   [results]
-  (let [baseline-data {:version "0.1.0"
+  (let [baseline-data {:version (package-version)
                        :timestamp (js/Date.)
                        :node-version js/process.version
-                       :react-version "19.0.0"
+                       :react-version react/version
                        :results results}]
     (write-edn-file "benchmark/baselines.edn" baseline-data)
     (println "\nBaseline saved to benchmark/baselines.edn")))
@@ -239,8 +247,8 @@
   (println (apply str (repeat 80 "=")))
   (println "Environment:")
   (println "  Node.js:     " js/process.version)
-  (println "  React:        19.0.0")
-  (println "  cljs.react:   0.1.0")
+  (println "  React:       " react/version)
+  (println "  cljs.react:  " (package-version))
   (println "  Date:        " (.toLocaleString (js/Date.)))
 
   ;; Group results by category
@@ -262,6 +270,7 @@
     (println "  Passed:      " (colorize :green passed))
     (println "  Failed:      " (colorize :red failed))
     (println "  Warnings:    " (colorize :yellow warnings))
+    (println "  Unchecked:   " (- total passed failed warnings))
     (println)
     (if (> failed 0)
       (println "  Overall:     " (status-symbol :fail))

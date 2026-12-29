@@ -57,7 +57,8 @@
   "Baseline: Props with array"
   []
   #js {:items #js ["a" "b" "c"]
-       :numbers #js [1 2 3]})
+       :numbers #js [1 2 3]
+       :nested #js {:values #js [10 20 30]}})
 
 (defn manual-props-large
   "Baseline: Large props object with 50 keys"

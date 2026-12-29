@@ -1,5 +1,5 @@
 (ns cljs.react.demo.sx
-  (:require [cljs.react.core :refer [use-state use-atom]]
+  (:require [cljs.react.core :refer [use-state use-layout-effect]]
             [cljs.react.sx :as sx :refer [use-sx use-theme ThemeProvider]]
             ;; Internal — the demo reads it only to show that a theme swap
             ;; regenerates no CSS. Application code never needs this.
@@ -77,8 +77,7 @@
 
 ;; A theme swap rewrites the :root --cx-* block
 ;; and regenerates no style rules — every class
-;; references var(--cx-…), so the compile counter
-;; below never moves.")
+;; references var(--cx-…).")
 
 (defnc ThemedBox
   [{:keys [label]}]
@@ -98,12 +97,9 @@
       " and primary "
       (Strong (get-in theme [:palette :primary :main])))))
 
-;; Values and callbacks, not the StateAtoms: `defnc` memoizes with CLJS `=`,
-;; and a StateAtom is `=` to itself on every render, so a memoized child given
-;; one would never see its value change.
 (defnc ThemeToggleDemo
   [{:keys [spacing on-spacing colour on-colour]}]
-  (let [compiles (use-atom sheet/compile-count)
+  (let [compiles (use-state @sheet/compile-count)
         ;; Hoisted out of the lazy `for` below: React realizes that seq after
         ;; this render returns, and a hook called then has no dispatcher.
         swatch-cls (use-sx {:px 1.5 :py 0.75 :border-radius 1
@@ -113,6 +109,10 @@
                             :bgcolor "var(--swatch)"
                             :color "#fff"})
         count-cls  (use-sx {:font-weight 700 :color :palette.primary.main})]
+    (use-layout-effect
+      (fn []
+        (when (not= @compiles @sheet/compile-count)
+          (reset! compiles @sheet/compile-count))))
     (Stack {:gap 2}
       ;; :aria-pressed carries the selected state, which colour alone does not,
       ;; and each swatch gets a human name — its accessible name would
@@ -146,10 +146,11 @@
         (ThemedBox {:label "three"}))
       (ThemeInfo)
 
-      (Caption {}
-        "Total sx compiles since page load: "
-        (Span {:className count-cls} (str compiles))
-        " — click every button above, and the site's dark toggle too, and watch it stay put."))))
+      (when ^boolean js/goog.DEBUG
+        (Caption {}
+          "Total sx compiles since page load: "
+          (Span {:className count-cls} (str @compiles))
+          " — click every button above, and the site's dark toggle too, and watch it stay put.")))))
 
 ;; ============================================================================
 ;; Responsive + nested selectors

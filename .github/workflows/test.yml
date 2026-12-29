@@ -53,8 +53,8 @@ jobs:
       - name: Install JS deps
         run: devenv shell -- pnpm install --frozen-lockfile
 
-      - name: Run tests
-        run: devenv shell -- bb test
+      - name: Lint and run tests
+        run: devenv shell -- bb check
 
       - name: Release-demo smoke build
         run: devenv shell -- pnpm exec shadow-cljs release release-demo

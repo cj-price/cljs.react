@@ -17,12 +17,28 @@
 
 (def ^:no-doc ^js EBClass eb-ctor)
 
+(defn- fallback-failure [err fb-err]
+  (react/createElement "pre"
+    #js {:role "alert" :style #js {:border "1px solid" :padding "8px" :whiteSpace "pre-wrap"}}
+    (if ^boolean js/goog.DEBUG
+      (str "ErrorBoundary :fallback threw: "
+           (or (some-> fb-err .-message) (str fb-err))
+           "\n\nOriginal error: "
+           (or (some-> err .-message) (str err)))
+      "Something went wrong.")))
+
+(defn- render-fallback-element [^js props]
+  ((.-render props) (.-error props)))
+
 (let [proto (js/Object.create (.-prototype ^js react/Component))]
   (set! (.-prototype EBClass) proto)
   (set! (.-constructor proto) EBClass)
   (set! (.-componentDidCatch proto)
         (fn [err info]
           (this-as this
+            (when-not (.-renderFallback ^js (.-props this))
+              (js/console.error "ErrorBoundary :fallback threw while rendering. Original error:"
+                                (.-originalError ^js (.-props this)) "\nFallback error:" err))
             (when-let [cb (.-onError ^js (.-props this))]
               ;; Guard the user callback: a throwing telemetry hook should not
               ;; itself crash the boundary's fallback render.
@@ -36,25 +52,12 @@
                   err   (.-error state)
                   props ^js (.-props this)]
               (if (.-hasError state)
-                ;; Guard the fallback render itself: if the user's fallback fn
-                ;; throws (e.g. a zero-arg fn called with one arg, or a broken
-                ;; element produced from the error), the boundary cannot catch
-                ;; its own render error and the whole tree would unmount.
-                ;; Catch here, log both errors, and render a minimal sentinel
-                ;; so the UI shows *something* and the dev console has signal.
-                (try
-                  ((.-renderFallback props) err)
-                  (catch :default fb-err
-                    (js/console.error
-                      "ErrorBoundary :fallback threw while rendering. Original error:"
-                      err
-                      "\nFallback error:" fb-err)
-                    (react/createElement "pre"
-                      #js {:style #js {:color "red" :whiteSpace "pre-wrap"}}
-                      (str "ErrorBoundary :fallback threw: "
-                           (or (.-message fb-err) (str fb-err))
-                           "\n\nOriginal error: "
-                           (or (some-> err .-message) (str err))))))
+                (if-let [render-fallback (.-renderFallback props)]
+                  (react/createElement EBClass #js {:originalError err
+                                                    :onError (.-onError props)}
+                    (react/createElement render-fallback-element
+                      #js {:render render-fallback :error err}))
+                  (fallback-failure (.-originalError props) err))
                 (.-children props)))))))
 
 (set! (.-getDerivedStateFromError EBClass)
@@ -69,10 +72,13 @@
                  or nil `:fallback` throws ex-info `:type ::missing-fallback` /
                  `::nil-fallback` at element-creation time so a typo'd key
                  (e.g. `:fall-back`) is loud rather than silently swallowing the
-                 error. If the fallback fn itself throws (e.g. wrong arity, or
-                 the rendered element is malformed), the boundary catches that
-                 too and renders a `<pre>` sentinel with both errors logged to
-                 the console.
+                 error. If the fallback fn or its rendered subtree throws,
+                 the boundary logs both errors and renders a `<pre>` sentinel.
+                 Dev builds show the error messages in it; release builds show
+                 \"Something went wrong.\". It stays until the boundary
+                 remounts, so change `:key` to retry. The fallback's error
+                 also reaches `:on-error`, possibly before the original error,
+                 but not an outer boundary.
 
                  NOTE: a `defnc` component is itself a function, so passing one
                  directly will invoke it with the error as its props (almost
@@ -104,6 +110,7 @@
                           (fn [_err] fallback))]
     (apply react/createElement
            EBClass
-           #js {:renderFallback render-fallback
+           #js {:key (if (nil? (:key props)) js/undefined (:key props))
+                :renderFallback render-fallback
                 :onError        on-error}
            children)))

@@ -45,7 +45,7 @@
   (println)
   (println "Options:")
   (println "  --save-baseline      Save current results as new baseline")
-  (println "  --compare-baseline   Compare against saved baseline (TODO)")
+  (println "  --compare-baseline   Report mean time changes against the saved baseline")
   (println "  --emit <path>        Write machine-readable results (EDN) to <path>")
   (println "  --fail-on-warning    Exit with code 1 on warnings")
   (println "  --help, -h           Show this help message")
@@ -81,8 +81,17 @@
 
       :else
       (let [thresholds (utils/read-thresholds)
+            saved      (when (:compare-baseline? opts)
+                         (or (:results (utils/read-baselines))
+                             (do (println "No saved baseline. Run bb bench-baseline first.")
+                                 (js/process.exit 1))))
             results    (run-all-benchmarks)]
         (utils/display-results results thresholds)
+        (when (:compare-baseline? opts)
+          (let [changes (utils/baseline-changes results saved)]
+            (utils/print-header "Mean time change vs saved baseline (negative is faster)")
+            (doseq [[id pct] (sort-by key changes)]
+              (println (str id) (utils/format-percentage pct)))))
 
         ;; Save baseline if requested
         (when (:save-baseline? opts)

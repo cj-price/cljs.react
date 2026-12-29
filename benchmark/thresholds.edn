@@ -23,6 +23,7 @@
  :memoization/equality-deep-hit     {:max-overhead-pct 300 :max-time-ms 0.01}
  :memoization/equality-deep-miss    {:max-overhead-pct 300 :max-time-ms 0.01}
  :memoization/equality-identity     {:max-overhead-pct 100 :max-time-ms 0.002}
+ :memoization/element-tree          {:max-time-ms 0.005}
 
  ;; SX Styling Thresholds
  ;; :max-overhead-pct is deliberately omitted: the "baseline" for these is a
